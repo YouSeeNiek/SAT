@@ -27,6 +27,7 @@ from .const import (
     HEATING_CURVE_SETTLE_SECONDS,
     MINIMUM_SETPOINT,
     SIGNAL_DEMAND_CONTROL_UPDATED,
+    VALVE_OPENING_DELAY_SECONDS,
 )
 from .coordinator import SatDataUpdateCoordinator
 from .efficiency import EfficiencyMonitor
@@ -76,6 +77,7 @@ class SatDemandControl:
         self._held_demand: Optional[HeatingDemand] = None
         self._id: Optional[str] = None
 
+        self._valve_open_since: dict[str, float] = {}
         self._window_paused: bool = False
         self._frost_protection_active: bool = False
         self._target_temperature: Optional[float] = None
@@ -359,41 +361,43 @@ class SatDemandControl:
 
             return True
 
-        # Iterate through each controlled thermostat
-        for entity_id in climates:
-            # Get the current state of the thermostat
-            state = self._hass.states.get(entity_id)
+        return any(self._valve_open(entity_id) for entity_id in climates)
 
-            # If the thermostat is unavailable or has an unknown state, skip it
-            if state is None or state.state in [STATE_UNKNOWN, STATE_UNAVAILABLE]:
-                continue
+    def _valve_open(self, entity_id: str) -> bool:
+        """Return whether a controlled climate asks for heat, so its valve is open or opening."""
+        state = self._hass.states.get(entity_id)
 
-            # If the thermostat is turned off, skip it
-            if state.state == HVACMode.OFF:
-                continue
+        # If the thermostat is unavailable, unknown or turned off, its valve does not count
+        if state is None or state.state in [STATE_UNKNOWN, STATE_UNAVAILABLE, HVACMode.OFF]:
+            return False
 
-            if Area.reports_block(state):
-                continue
+        if Area.reports_block(state):
+            return False
 
-            # If the thermostat reports that it is heating, we can assume the valves are open
-            if state.attributes.get("hvac_action") == HVACAction.HEATING:
-                return True
+        # If the thermostat reports what it is doing, go by that
+        if (hvac_action := state.attributes.get("hvac_action")) is not None:
+            return hvac_action == HVACAction.HEATING
 
-            # If the thermostat does not support hvac action, we can assume the valves are
-            # open if the current temperature is not at the target temperature
-            if state.attributes.get("hvac_action") is None:
-                target_temperature = state.attributes.get("temperature")
-                current_temperature = state.attributes.get("current_temperature")
+        # If the thermostat does not support hvac action, we can assume the valve is
+        # open if the current temperature is not at the target temperature
+        target_temperature = state.attributes.get("temperature")
+        current_temperature = state.attributes.get("current_temperature")
 
-                if current_temperature is None or target_temperature is None:
-                    continue
+        if current_temperature is None or target_temperature is None:
+            return False
 
-                # If there is a current temperature, and it is not at the target temperature, we can assume the valves are open
-                if float(target_temperature) >= float(current_temperature) + float(self._config.limits.climate_valve_offset):
-                    return True
+        return float(target_temperature) >= float(current_temperature) + float(self._config.limits.climate_valve_offset)
 
-        # If none of the thermostats have open valves, return False
-        return False
+    def _flow_available(self, now: float) -> bool:
+        """Return whether at least one valve has been open long enough for water to flow."""
+        # Without radiators the valves are not observed, so there is nothing to wait for
+        if len(self._config.radiators) == 0:
+            return self.valves_open
+
+        open_valves = [entity_id for entity_id in dict.fromkeys(self._config.radiators + self.areas.ids()) if self._valve_open(entity_id)]
+        self._valve_open_since = {entity_id: self._valve_open_since.get(entity_id, now) for entity_id in open_valves}
+
+        return any(now - opened_at >= VALVE_OPENING_DELAY_SECONDS for opened_at in self._valve_open_since.values())
 
     def restore(self, old_state: Optional[State], fallback_target_temperature: float) -> None:
         """Restore the demand state from the persisted climate state, or fall back to defaults."""
@@ -1019,7 +1023,7 @@ class SatDemandControl:
         return HeatingDemand(
             timestamp=now,
             hvac_mode=self.hvac_mode,
-            valves_open=self.valves_open,
+            valves_open=self._flow_available(now),
             requested_setpoint=self.requested_setpoint,
             outside_temperature=self.current_outside_temperature,
             target_temperature_changed_at=self._target_temperature_changed_at,
