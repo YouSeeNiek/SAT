@@ -66,6 +66,7 @@ class LimitsConfig:
     maximum_consumption: float
     minimum_consumption: float
     climate_valve_offset: float
+    valve_opening_delay_seconds: float
     target_temperature_step: float
 
 
@@ -262,6 +263,7 @@ class SatConfig:
             minimum_consumption=float(self.options.get(CONF_MINIMUM_CONSUMPTION)),
 
             climate_valve_offset=float(self.options.get(CONF_CLIMATE_VALVE_OFFSET)),
+            valve_opening_delay_seconds=float(self.options.get(CONF_VALVE_OPENING_DELAY_SECONDS)),
             target_temperature_step=float(self.options.get(CONF_TARGET_TEMPERATURE_STEP)),
         )
 

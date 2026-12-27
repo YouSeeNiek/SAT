@@ -290,7 +290,8 @@
           "sensor_max_value_age": "Idade máxima do valor do sensor de temperatura",
           "window_minimum_open_time": "Tempo mínimo para a janela estar aberta",
           "window_minimum_closed_time": "Tempo mínimo para a janela estar fechada",
-          "frost_protection_temperature": "Temperatura de proteção anticongelamento"
+          "frost_protection_temperature": "Temperatura de proteção anticongelamento",
+          "valve_opening_delay_seconds": "Atraso de abertura da válvula"
         },
         "data_description": {
           "cycles_per_hour": "A quantidade máxima de ciclos por hora.",
@@ -298,7 +299,8 @@
           "window_minimum_open_time": "O tempo mínimo que uma janela deve estar aberta antes de o sistema reagir.",
           "window_minimum_closed_time": "O tempo mínimo que todas as janelas devem estar fechadas antes de o aquecimento ser retomado.",
           "sync_climates_with_mode": "Também aplica o modo HVAC aos climas dos ambientes quando alterado aqui.",
-          "frost_protection_temperature": "Continuar a aquecer quando a divisão descer abaixo desta temperatura, mesmo com o termóstato desligado. Definir como 0 para desativar."
+          "frost_protection_temperature": "Continuar a aquecer quando a divisão descer abaixo desta temperatura, mesmo com o termóstato desligado. Definir como 0 para desativar.",
+          "valve_opening_delay_seconds": "Durante quanto tempo uma válvula de radiador tem de estar aberta antes de a caldeira poder arrancar, para que a água possa circular. Defina 0 para desativar."
         },
         "description": "Comportamento de tempo e sincronização para ciclos, sensores e modo HVAC.",
         "title": "Configuração do Sistema"

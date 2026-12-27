@@ -290,7 +290,8 @@
           "sensor_max_value_age": "Età massima del valore del sensore di temperatura",
           "window_minimum_open_time": "Tempo minimo di apertura della finestra",
           "window_minimum_closed_time": "Tempo minimo di chiusura della finestra",
-          "frost_protection_temperature": "Temperatura di protezione antigelo"
+          "frost_protection_temperature": "Temperatura di protezione antigelo",
+          "valve_opening_delay_seconds": "Ritardo di apertura della valvola"
         },
         "data_description": {
           "cycles_per_hour": "Il numero massimo di cicli per ora.",
@@ -298,7 +299,8 @@
           "window_minimum_open_time": "Il tempo minimo che una finestra deve essere aperta prima che il sistema reagisca.",
           "window_minimum_closed_time": "Il tempo minimo in cui tutte le finestre devono restare chiuse prima che il riscaldamento riprenda.",
           "sync_climates_with_mode": "Applica anche la modalità HVAC ai climi delle stanze quando cambia qui.",
-          "frost_protection_temperature": "Continua a riscaldare quando la stanza scende sotto questa temperatura, anche con il termostato spento. Impostare a 0 per disattivare."
+          "frost_protection_temperature": "Continua a riscaldare quando la stanza scende sotto questa temperatura, anche con il termostato spento. Impostare a 0 per disattivare.",
+          "valve_opening_delay_seconds": "Per quanto tempo una valvola del radiatore deve essere aperta prima che la caldaia possa avviarsi, affinché l'acqua possa circolare. Impostare a 0 per disattivare."
         },
         "description": "Comportamento di temporizzazione e sincronizzazione per cicli, sensori e modalità HVAC.",
         "title": "Configurazione del Sistema"

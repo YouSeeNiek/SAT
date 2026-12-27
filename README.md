@@ -351,6 +351,8 @@ Pick a room, tick the presets it has its own temperature for and set them. The H
 
 *Climate Valve Offset*: How far the target temperature of a climate valve has to be above its current temperature before SAT treats the valve as open.
 
+*Valve Opening Delay*: How long a radiator valve has to be open before SAT lets the boiler start, so that water can flow. Found under System Configuration when radiators are configured, and disabled at 0.
+
 *Maximum Relative Modulation*: The user is able to control the maximum relative modulation that the boiler will operate (only available for OpenTherm MQTT/Serial).
 
 *Minimum Consumption*: The user can find this value at the boiler's manual. SAT uses this value in order to calculate the instant gas consumption (only available for OpenTherm MQTT/Serial).

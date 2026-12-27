@@ -809,6 +809,13 @@ class SatOptionsFlowHandler(config_entries.OptionsFlow):
             selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=10, step=0.5, unit_of_measurement="°C")),
         ))
 
+        # Only with radiators does SAT know which valves are open
+        if len(self._config_entry.data.get(CONF_RADIATORS) or []) > 0:
+            schema_entries.append((
+                vol.Required(CONF_VALVE_OPENING_DELAY_SECONDS, default=options[CONF_VALVE_OPENING_DELAY_SECONDS]),
+                selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=600, step=10, unit_of_measurement="s", mode=selector.NumberSelectorMode.SLIDER)),
+            ))
+
         return self.async_show_form(
             step_id="system_configuration",
             data_schema=vol.Schema({key: value for key, value in schema_entries})

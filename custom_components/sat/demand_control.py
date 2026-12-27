@@ -27,7 +27,6 @@ from .const import (
     HEATING_CURVE_SETTLE_SECONDS,
     MINIMUM_SETPOINT,
     SIGNAL_DEMAND_CONTROL_UPDATED,
-    VALVE_OPENING_DELAY_SECONDS,
 )
 from .coordinator import SatDataUpdateCoordinator
 from .efficiency import EfficiencyMonitor
@@ -397,7 +396,7 @@ class SatDemandControl:
         open_valves = [entity_id for entity_id in dict.fromkeys(self._config.radiators + self.areas.ids()) if self._valve_open(entity_id)]
         self._valve_open_since = {entity_id: self._valve_open_since.get(entity_id, now) for entity_id in open_valves}
 
-        return any(now - opened_at >= VALVE_OPENING_DELAY_SECONDS for opened_at in self._valve_open_since.values())
+        return any(now - opened_at >= self._config.limits.valve_opening_delay_seconds for opened_at in self._valve_open_since.values())
 
     def restore(self, old_state: Optional[State], fallback_target_temperature: float) -> None:
         """Restore the demand state from the persisted climate state, or fall back to defaults."""
