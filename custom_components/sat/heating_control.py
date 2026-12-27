@@ -307,9 +307,16 @@ class SatHeatingControl:
 
         await self._coordinator.async_set_control_setpoint(self._control_setpoint)
         await self._coordinator.async_set_control_max_relative_modulation(self._relative_modulation_value)
-        await self._coordinator.async_set_heater_state(HeaterState.ON if self._control_setpoint > COLD_SETPOINT else HeaterState.OFF)
+        await self._coordinator.async_set_heater_state(self._heater_state_for(demand))
 
         await self._coordinator.async_control_heating_loop(demand.timestamp)
+
+    def _heater_state_for(self, demand: HeatingDemand) -> HeaterState:
+        """Return the heater state to command."""
+        if demand.heater_state == HeaterState.ON and self.control_mode == CycleControlMode.PWM and self._pwm.status == PWMStatus.ON:
+            return HeaterState.ON
+
+        return HeaterState.ON if self._control_setpoint > COLD_SETPOINT else HeaterState.OFF
 
     def _handle_coordinator_update(self, time: Optional[datetime] = None) -> None:
         """Track device and cycle state on coordinator updates."""
@@ -403,6 +410,7 @@ class SatHeatingControl:
 
         self._pwm.enable()
         self._reset_pwm_disable_guards()
+        self._pwm.raise_floor(device_state.flow_temperature)
 
     def _record_requested_setpoint(self, demand: HeatingDemand) -> None:
         self._requested_setpoints.append(RequestedSetpointSample(timestamp=demand.timestamp, setpoint=demand.requested_setpoint))
@@ -551,6 +559,7 @@ class SatHeatingControl:
         if not device_state.flame_active:
             if (flame_off_hold_setpoint := self._flame_off_hold_setpoint_for(device_state)) is None:
                 _LOGGER.warning("Setpoint override (flame off): no return or flow temperature found.")
+                self._control_setpoint = requested_setpoint
                 return
 
             self._control_setpoint = flame_off_hold_setpoint
@@ -593,7 +602,7 @@ class SatHeatingControl:
 
         self._flame_off_hold_setpoint = None
         flow_offset = config.modulation_suppression_offset_celsius
-        suppressed_setpoint = flow_temperature - flow_offset
+        suppressed_setpoint = clamp(flow_temperature - flow_offset, MINIMUM_SETPOINT, config.limits.maximum_setpoint)
 
         _LOGGER.debug(
             "Setpoint override (suppression): flow=%.1f°C offset=%.1f°C -> %.1f°C (requested=%.1f°C)",
@@ -604,14 +613,22 @@ class SatHeatingControl:
 
     def _flame_off_hold_setpoint_for(self, device_state: DeviceState) -> Optional[float]:
         """Return the setpoint that keeps a burner asking for heat, from the return or else the flow temperature."""
-        # Boilers without a return sensor may report 0.0 instead of None
-        if (reference_temperature := device_state.return_temperature) is None or reference_temperature <= 0:
-            reference_temperature = device_state.flow_temperature
+        reference_temperature = self._usable_temperature(device_state.return_temperature)
+        if reference_temperature is None:
+            reference_temperature = self._usable_temperature(device_state.flow_temperature)
 
         if reference_temperature is None:
             return None
 
         return clamp(reference_temperature + self._config.flame_off_setpoint_offset_celsius, COLD_SETPOINT, self._config.limits.maximum_setpoint)
+
+    def _usable_temperature(self, temperature: Optional[float]) -> Optional[float]:
+        """Return the temperature when it is a finite, positive reading, else None."""
+        value = float_value(temperature)
+        if value is None or value <= 0:
+            return None
+
+        return value
 
     def _elapsed_since_flame_on(self) -> float:
         """The tracker may not have seen the current ignition yet, in which case the flame has just come on."""

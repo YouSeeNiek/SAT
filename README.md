@@ -17,10 +17,12 @@ The Smart Autotune Thermostat, or SAT for short, is a custom component for Home 
 - [DIYLess](https://diyless.com/) Master OpenTherm Shield
 - [Ihor Melnyk's](http://ihormelnyk.com/opentherm_adapter) OpenTherm adapter
 - [Jiří Praus'](https://www.tindie.com/products/jiripraus/opentherm-gateway-arduino-shield/) OpenTherm Gateway Arduino Shield
-- [EMS-ESP](https://emsesp.github.io/docs/) (MQTT, for Bosch, Junkers, Buderus systems)
-- [OTThing](https://otthing.com/) (MQTT)
+- [EMS-ESP](https://docs.emsesp.org/) (MQTT, for Bosch, Junkers, Buderus systems)
+- [OTThing](https://github.com/Phunkafizer/OT-Thing) (MQTT)
 
 It can also function as a PID ON/OFF thermostat, providing advanced temperature control based on Outside Temperature compensation and the Proportional-Integral-Derivative (PID) algorithm. Unlike other thermostat components, SAT supports automatic gain tuning and heating curve coefficients. This capability allows it to determine the optimal setpoint for your boiler without any manual intervention.
+
+A boiler or heat pump that none of these devices reach can still be controlled through the entities of its own Home Assistant integration, such as ebusd, Modbus or a manufacturer integration (see [Home Assistant Entities](#home-assistant-entities)).
 
 ---
 
@@ -28,7 +30,7 @@ It can also function as a PID ON/OFF thermostat, providing advanced temperature 
 OpenTherm ( MQTT / Serial / ESPHome / EMS-ESP / OTThing ):
 - Multi-room temperature control with support for temperature synchronization for main climates
 - Adjustable heating curve coefficients to fine-tune your heating system
-- Heating curve recommendation with a suggested coefficient, learned from a week of steady heating after sunset, only while the room the boiler heats for holds its target, and weighed per day so one stormy day cannot skew it. Each day also shows its median wind speed, so you can see how wind changes the heat your house needs. Over months of mixed weather it learns a calm-weather coefficient and how much more heat every 10 km/h of wind costs
+- Heating curve recommendation with a suggested coefficient, learned from up to four weeks of steady heating after sunset, only while the room the boiler heats for holds its target. It needs at least five evenings, weighs each evening once so a stormy one cannot skew it, and only suggests a change when two thirds of the evenings point the same way; otherwise it says to hold. Each day also shows its median wind speed, so you can see how wind changes the heat your house needs. Over months of mixed weather it learns a calm-weather coefficient and how much more heat every 10 km/h of wind costs, and from at least six days with wind it shows a typical coefficient: what your house needs at its usual wind, over up to 120 days, and the steadiest figure to set the curve to
 - Rooms-only mode for homes without a main room, where the rooms alone decide when the boiler runs
 - Target temperature step for adjusting the temperature in smaller increments
 - Presets for different modes such as Away, Sleep, Home, Comfort and Activity, with their own temperatures per room
@@ -36,7 +38,9 @@ OpenTherm ( MQTT / Serial / ESPHome / EMS-ESP / OTThing ):
 - Pulse Width Modulation for low heat demand, limited to a maximum number of duty cycles per hour
 - Overshoot protection to prevent the boiler from overshooting the setpoint ( Low-Load Control )
 - Climate valve offset to decide when a climate valve counts as open
-- Open Window detection
+- Open Window detection, with contact sensors or from a sudden drop in room temperature
+- Heating failure detection: a repair issue for a room that does not warm up, and for one that keeps warming while it needs no heat
+- Valve control for known radiator valves: they regulate on the room sensor, close early for an open window or residual heat, and can be positioned directly where the valve allows it
 - Frost protection that keeps heating when a room gets too cold, even while turned off
 - Domestic hot water control through a water heater entity (setpoint and on/off)
 - Boiler fault reporting with Home Assistant repair issues
@@ -44,7 +48,8 @@ OpenTherm ( MQTT / Serial / ESPHome / EMS-ESP / OTThing ):
 - Solar gain compensation to adjust heating based on passive solar heating
 - Boiler pressure monitoring
 - Adaptive preheat, presence, and holiday automation blueprints
-- Long-term insights: boiler trends, room balance, a seasonal heating curve fit and heating efficiency (see [Insights](#insights))
+- A dashboard card with the boiler, the rooms, the PID terms and the heating curve recommendation in one view (see [Dashboard card](#dashboard-card))
+- Long-term insights: boiler trends, room balance, time on target, heat loss and residual heat per room, a seasonal heating curve fit and heating efficiency (see [Insights](#insights))
 - Config entry diagnostics for easy issue reporting
 
 PID ON/OFF thermostat:
@@ -57,9 +62,17 @@ PID ON/OFF thermostat:
 - Automatic gains for PID control
 - Pulse Width Modulation, limited to a maximum number of duty cycles per hour
 - Climate valve offset to decide when a climate valve counts as open
-- Open Window detection
+- Open Window detection, with contact sensors or from a sudden drop in room temperature
+- Heating failure detection: a repair issue for a room that does not warm up, and for one that keeps warming while it needs no heat
+- Valve control for known radiator valves: they regulate on the room sensor, close early for an open window or residual heat, and can be positioned directly where the valve allows it
 - Frost protection that keeps heating when a room gets too cold, even while turned off
 - Solar gain compensation to adjust heating based on passive solar heating
+
+Home Assistant Entities:
+
+- With only a heater entity, everything of the PID ON/OFF thermostat
+- With a setpoint entity, flow temperature control as with OpenTherm, including overshoot protection
+- Each further entity you map adds its feature: domestic hot water control, boiler fault reporting, boiler pressure monitoring
 
 ---
 
@@ -115,7 +128,7 @@ SAT is configured using a config flow. After installation, go to the Integration
         - Device
 
 > [!Important]
-> SAT communicates with the ESPHome device directly via the native API. It discovers entities by their `object_id`, which ESPHome derives from the entity's `id` (or `name` when no explicit `id` is set). The ESPHome yaml must produce the exact `object_id` values shown below, otherwise SAT will not be able to discover them.
+> SAT communicates with the ESPHome device directly via the native API. It discovers entities by their `object_id`, which ESPHome derives from the entity's `name`. The ESPHome yaml must produce the exact `object_id` values shown below, otherwise SAT will not be able to discover them.
 <details>
 <summary>ESPHome minimal yaml configuration</summary>
 
@@ -171,6 +184,8 @@ sensor:
       name: t_dhw_set_ub
     ch_pressure:
       name: ch_pressure
+    oem_fault_code:
+      name: oem_fault_code
 
 binary_sensor:
   - platform: opentherm
@@ -180,6 +195,8 @@ binary_sensor:
       name: dhw_active
     ch_active:
       name: ch_active
+    fault_indication:
+      name: fault_indication
 
 switch:
   - platform: opentherm
@@ -202,7 +219,9 @@ For more information about which other entities are available for OpenTherm plea
 > [!NOTE]
 > For better results use an Inside Temperature sensor that reports two decimals and has a refresh rate of 30 seconds.
 
-3. Heating System: Selecting the correct heating system type is important for SAT to accurately control the temperature and optimize performance. The available options are Radiators, Heat Pump, and Underfloor. Choose the option that matches your setup to ensure proper temperature regulation throughout your home.
+3. Heating System: Selecting the correct heating system type is important for SAT to accurately control the temperature and optimize performance. Choose the options that match your setup to ensure proper temperature regulation throughout your home.
+   - Heat Source: what produces the heat, a Boiler or a Heat Pump. A heat pump is given longer runs and fewer starts, see *Duty Cycles per hour* in the System Configuration tab.
+   - System: what gives the heat off to the rooms, Radiators or Underfloor.
 
 4. Areas:  
    - Thermostat: Users can add their physical thermostat. SAT will syncronize the `hvac_action` of the physical thermostat with the SAT climate entity's `hvac action`, that means if the physical thermostat doesn't require heating then the SAT climate entity `hvac_action` will remain at idle. Also the physical thermostat's room setpoint stays in sync with SAT climate entity. Moreover the physical thermostat will act as a back up if any failure to HA occurs.
@@ -240,11 +259,61 @@ The PID ON/OFF mode allows SAT to control any switch, valve, or input_boolean en
     - Inside Humidity Sensor ( Your Room Humidity sensor )
     - Wind Sensor ( Optional wind speed sensor or weather entity; when empty, the wind speed of a weather entity among the outside sensors is used )
 
-3. Areas: Same as OpenTherm configuration above.
+3. Heating System: Same as OpenTherm configuration above.
 
-4. Automatic Gains: Same as OpenTherm configuration above.
+4. Areas: Same as OpenTherm configuration above.
 
-5. Manufacturer: Same as OpenTherm configuration above.
+5. Automatic Gains: Same as OpenTherm configuration above.
+
+6. Manufacturer: Same as OpenTherm configuration above.
+
+## Home Assistant Entities
+
+This mode controls a boiler or heat pump through entities that another integration already provides, for example ebusd, Modbus or the integration of the manufacturer. You map those entities to what SAT reads and controls, and SAT can do as much as the entities you map allow.
+
+1. Home Assistant Entities Connection
+   - Name of the thermostat
+   - The entities of your boiler ( see the table below )
+   - Temperature Setting ( only used without a Setpoint entity: the boiler temperature for hot water systems; use 100 for electric heating )
+
+2. Configure sensors: Same as OpenTherm configuration above.
+
+3. Heating System: Same as OpenTherm configuration above.
+
+4. Areas: Same as OpenTherm configuration above.
+
+5. Automatic Gains: Same as OpenTherm configuration above.
+
+6. Manufacturer: Same as OpenTherm configuration above.
+
+The entities you can map:
+
+| Entity | Type | What it is |
+|---|---|---|
+| Heater | switch, valve or input_boolean | Turns central heating on and off |
+| Setpoint | number or input_number | Sets the flow temperature the boiler heats to |
+| Flame | binary_sensor | On while the burner or compressor runs |
+| Flow Temperature | temperature sensor | Water leaving the boiler |
+| Return Temperature | temperature sensor | Water returning to the boiler |
+| Relative Modulation | sensor | Current modulation level in percent |
+| Maximum Relative Modulation | number or input_number | Limits the modulation level in percent |
+| Maximum Setpoint | number or input_number | Limits the flow temperature on the boiler itself |
+| Pressure | pressure sensor | Water pressure of the heating system |
+| Hot Water Active | binary_sensor | On while the boiler heats domestic hot water |
+| Hot Water Enabled | switch or input_boolean | Allows the boiler to heat domestic hot water |
+| Hot Water Setpoint | number or input_number | Sets the domestic hot water temperature |
+| Fault | binary_sensor | On while the boiler reports a fault |
+| Fault Code | sensor | The fault code the boiler reports |
+
+A Heater or a Setpoint entity is required. With only a Heater entity SAT works as the PID ON/OFF thermostat. With a Setpoint entity SAT controls the flow temperature, and the Flame and Flow Temperature entities are then required as well. Everything else is optional.
+
+To map more entities later, use Reconfigure on the integration.
+
+> [!NOTE]
+> - Setpoints are rounded to the step of the number entity and kept within its minimum and maximum.
+> - SAT only sends a value when the entity does not hold it yet, and repeats the same value at most once a minute, to spare boiler registers and cloud services.
+> - Without a Heater entity, heating is turned off by lowering the setpoint to the minimum of the entity. A boiler whose minimum is above room temperature keeps heating to that minimum.
+> - Temperatures in °F or K and pressures in other units than bar are converted.
 
 ---
 
@@ -263,13 +332,15 @@ The PID ON/OFF mode allows SAT to control any switch, valve, or input_boolean en
 *Maximum Setpoint*:
 You can choose the max water setpoint for your system.
 For radiator installations, it is recommended to choose a value between 55-75 °C.
-For underfloor installations, the recommended max water setpoint is 50 °C.
+For underfloor installations, the recommended max water setpoint is 50 °C. To protect the floor SAT does not accept more than 55 °C for underfloor, and limits a higher value that was set before to 55 °C.
 
 > [!NOTE]
 >  Radiators: Higher Max water setpoint values will cause a more aggressive warm-up.
 
 *Heating Curve Coefficient*:
 The heating curve coefficient is a configurable parameter in SAT that allows you to adjust the relationship between the outdoor temperature and the heating system output. This is useful for optimizing the heating system's performance in different weather conditions, as it allows you to adjust how much heat the system delivers as the outdoor temperature changes. By tweaking this parameter, you can achieve a more efficient and comfortable heating system.
+
+When you change the coefficient, SAT takes the flow temperature the curve now adds or drops out of the correction the PID had built up, so the boiler setpoint carries on where it was instead of jumping. The heating curve recommendation keeps the evenings it has collected and resumes after three hours.
 
 Heating curve reference graphs:
 
@@ -303,6 +374,7 @@ Underfloor:
 *Proportional (kP) / Integral (kI) / Derivative (kD)*: When automatic gains are disabled, you can manually set the PID gains in this tab.
 
 *Contact Sensors*: You can add contact sensors (window/door/garage door) to avoid wasting energy when a door/window is open. When the door/window is closed again, SAT restores heating.
+*Detect open windows from temperature drops*: For rooms without a contact sensor. When the temperature of a room falls 0.5 °C within 10 minutes while the room is below its target, that counts as an open window: the main room pauses heating exactly as a contact sensor would, and any other room stops asking the boiler for heat. It ends once the room has warmed 0.2 °C again, or after 30 minutes at most. Each room gets an *Open Window* binary sensor so you can see when it happened. It needs a room sensor that reports small changes, and works best when that sensor is not on the radiator. Off by default.
 
 ## Presets tab:
 Predefined temperature settings for different scenarios or activities: Home, Comfort, Sleep, Away, and Activity. These are the house-wide values: the main thermostat follows them directly, and the rooms follow them relative to their own home temperature.
@@ -312,11 +384,16 @@ Predefined temperature settings for different scenarios or activities: Home, Com
 *Synchronize climates with preset*: When a preset is selected, also set the rooms. In rooms-only mode this is always the case.
 
 ## Room Presets tab:
-Pick a room, tick the presets it has its own temperature for and set them. The Home temperature is the room's normal target; presets that are not ticked follow it with one rule: a preset only ever lowers the room, relative to its home temperature and never below the house-wide preset, and never raises it. So with Home 21, Sleep 19 and Comfort 23 a bedroom with a home temperature of 18 stays at 18 during Sleep and Comfort and goes to 16 when Away, while a kitchen at 21 goes to 19 and 16. Give the living room its own Comfort value to let it rise, or tick *Leave this room alone* for a room presets must never touch. A room without its own Home temperature uses the house Home temperature. On the first start after this version SAT fills in the home temperatures it had remembered for your rooms.
+Pick a room, tick the presets it has its own temperature for and set them. The Home temperature is the room's normal target; presets that are not ticked follow it with one rule: a preset only ever lowers the room, relative to its home temperature and never below the house-wide preset, and never raises it. So with Home 21, Sleep 19 and Comfort 23 a bedroom with a home temperature of 18 stays at 18 during Sleep and Comfort and goes to 16 when Away, while a kitchen at 21 goes to 19 and 16. Give the living room its own Comfort value to let it rise, or tick *Leave this room alone* for a room presets must never touch. A room without its own Home temperature uses the house Home temperature. When upgrading from a version without room presets, the home temperatures remembered for your rooms are filled in.
+
+## Room Sensors tab:
+Choose a temperature sensor for every room and for every radiator of the main room. The temperature of that room is then read from the sensor and no longer from the climate entity, which usually measures next to the radiator and in coarser steps. Leave a room empty to keep using its climate entity. The sensor is also what *Valve Control* sends to the valve of that room.
+
+A `sensor_temperature_id` attribute on the climate entity does the same and keeps working; a sensor chosen here goes first.
 
 ## System Configuration tab:
 
-*Duty Cycles per hour*: The maximum amount of duty cycles per hour. The available options depend on the heating system type (Radiators: 3-4x, Heat Pump: 2-3x).
+*Duty Cycles per hour*: The maximum amount of duty cycles per hour. The available options depend on the heat source (Boiler: 3-4x, Heat Pump: 2-3x). Underfloor adds one lower option (Boiler: 2x, Heat Pump: 1x), because a floor holds its heat long enough for fewer and longer cycles. With Pulse Width Modulation a boiler runs and rests for at least 3 minutes, a heat pump for at least 10 minutes, so that its compressor is not started for short runs.
 
 *Synchronize climates with mode*: Also set HVAC mode on room climates when it changes on the main SAT climate entity.
 
@@ -330,9 +407,6 @@ Pick a room, tick the presets it has its own temperature for and set them. The H
 
 ## Advanced Tab
 
-> [!NOTE]
-> This tab is only visible when Home Assistant's advanced mode is enabled in your user profile.
-
 *Simulation*: Enable simulation mode for testing.
 
 *Error Monitoring*: Enable error monitoring via Sentry for diagnostics.
@@ -345,7 +419,20 @@ Pick a room, tick the presets it has its own temperature for and set them. The H
 - *Solar Gain Setpoint Offset*: The offset applied to the setpoint when solar gain is detected.
 - *Solar Gain Freeze Integral*: Freeze the PID integral term during solar gain events to prevent windup.
 
-*Force Pulse Width Modulation*: Force PWM mode on (only available for OpenTherm MQTT/Serial).
+*Valve Control*: What is sent to the radiator valves recognised among the rooms and the radiators of the main room. A valve is recognised when Zigbee2MQTT added it and it is one of the models below; nothing has to be mapped. Off by default.
+
+| Model | Room temperature | Close early | Valve opening |
+|---|---|---|---|
+| Aqara SRTS-A01 (E1) | yes | yes | no |
+| Sonoff TRVZB | yes | yes | yes, firmware 1.1.4 or newer |
+| Bosch BTH-RA (Radiator thermostat II) | yes | yes | yes |
+| Eurotronic SPZB0001 (Spirit) | no | only with valve opening | yes |
+
+- *Send room temperature*: The valve is switched to its external sensor and sent the temperature of the room sensor, so it regulates on the room and not on the air next to the radiator. The room sensor is the one chosen on the *Room Sensors* tab, the same one that room is read from; radiators of the main room without one get the main inside sensor. A valve without a sensor is left alone. When the sensor stops reporting, the valve is switched back to its own sensor, and the same happens when the integration is unloaded.
+- *Send room temperature and close early*: A valve is also closed when a room has an open window recognised from a temperature drop, and when a warm-up with *Residual heat compensation* is close enough to the target for the stored heat to finish it. This is done by reporting a temperature 2 °C above the setpoint, which makes the valve's own control close it. The room does not count as asking for heat in the meantime. This lasts until the room reaches its target, and never longer than an hour.
+- *Set valve opening where possible*: Valves that take an opening are closed directly, and are opened by the share of heat their room needs next to the room that needs the most: the neediest room is fully open and the others less. Valves that cannot be positioned are handled as in the previous choice. This choice is experimental.
+
+*Force Pulse Width Modulation*: Force PWM mode on (only available for OpenTherm MQTT/Serial/ESPHome and for Home Assistant Entities with a Setpoint entity).
 
 *Target Temperature Step*: SAT climate entity room setpoint step.
 
@@ -353,15 +440,15 @@ Pick a room, tick the presets it has its own temperature for and set them. The H
 
 *Valve Opening Delay*: How long a radiator valve has to be open before SAT lets the boiler start, so that water can flow. Found under System Configuration when radiators are configured, and disabled at 0.
 
-*Maximum Relative Modulation*: The user is able to control the maximum relative modulation that the boiler will operate (only available for OpenTherm MQTT/Serial).
+*Maximum Relative Modulation*: The user is able to control the maximum relative modulation that the boiler will operate (only available for OpenTherm MQTT/Serial/ESPHome).
 
-*Minimum Consumption*: The user can find this value at the boiler's manual. SAT uses this value in order to calculate the instant gas consumption (only available for OpenTherm MQTT/Serial).
+*Minimum Consumption*: The user can find this value at the boiler's manual. SAT uses this value in order to calculate the instant gas consumption (only available for OpenTherm MQTT/Serial/ESPHome).
 
-*Maximum Consumption*: The user can find this value at the boiler's manual. SAT uses this value in order to calculate the instant gas consumption (only available for OpenTherm MQTT/Serial).
+*Maximum Consumption*: The user can find this value at the boiler's manual. SAT uses this value in order to calculate the instant gas consumption (only available for OpenTherm MQTT/Serial/ESPHome).
 
-*Flame-off Setpoint Offset*: While the flame is off during PWM, SAT holds a temporary setpoint at the return temperature plus this offset (only available for OpenTherm MQTT/Serial).
+*Flame-off Setpoint Offset*: While the flame is off during PWM, SAT holds a temporary setpoint at the return temperature plus this offset. The flow temperature is used when the boiler reports no return temperature (only available for OpenTherm MQTT/Serial/ESPHome).
 
-*Modulation Suppression*: After the flame comes on during PWM, SAT can lower the flow setpoint to keep the boiler at a low modulation. Related settings (only available for OpenTherm MQTT/Serial):
+*Modulation Suppression*: After the flame comes on during PWM, SAT can lower the flow setpoint to keep the boiler at a low modulation. Related settings (only available for OpenTherm MQTT/Serial/ESPHome):
 - *Modulation Suppression Delay*: The time after flame-on before the suppression can apply.
 - *Modulation Suppression Offset*: How much the flow setpoint is lowered during suppression.
 
@@ -376,18 +463,20 @@ Pick a room, tick the presets it has its own temperature for and set them. The H
 
 # Fail-safe
 
-SAT releases the boiler when it unloads, when Home Assistant stops, and when it has missed something it needs for 10 minutes while heating is on. With an OpenTherm Gateway (MQTT or serial) the wall thermostat then takes over. ESPHome, EMS-ESP, OTThing and PID ON/OFF have no thermostat to hand back to, so heating is switched off. Saving the options reloads SAT, which can therefore cost one burner restart.
+SAT releases the boiler when it unloads, when Home Assistant stops, and when it has missed something it needs for 10 minutes while heating is on. With an OpenTherm Gateway (MQTT or serial) the wall thermostat then takes over. A gateway with no thermostat connected switches heating off instead. ESPHome, EMS-ESP, OTThing, PID ON/OFF and Home Assistant Entities have no thermostat to hand back to, so heating is switched off. Saving the options reloads SAT, which can therefore cost one burner restart.
 
 - *Inside temperature*: after the sensor has been lost for 2 minutes, SAT uses the wall thermostat, or else the mean of the radiator thermostats, and raises a repair issue. It learns nothing meanwhile, and returns to the sensor as soon as it is back. A sensor that stops reporting without becoming unavailable only counts as lost after the maximum value age.
 - *Outside temperature, rooms, or the inside temperature without a fallback*: SAT repeats its last demand for 10 minutes, then releases the boiler and raises a repair issue until the value returns.
 - *MQTT gateway*: SAT does not trust stored or retained values as proof that a gateway is there. It waits for a live message or, with an OpenTherm Gateway, the online announcement, and follows the offline announcement. A gateway that goes silent without announcing it is not detected.
+- *Home Assistant Entities*: the boiler counts as missing while the Heater, Setpoint, Flame or Flow Temperature entity is unavailable or unknown. An entity that stops updating without becoming unavailable is not detected.
+- *Commands that fail*: when no control cycle has completed for 15 minutes, for example because the MQTT broker cannot be reached, a repair issue is raised until one completes again.
 - *Frost protection* keeps working while SAT is switched off. While the boiler is released, the thermostat or the boiler itself is the only protection.
 
 ---
 
 # Insights
 
-SAT learns from your home over days and seasons and reports what it finds. These are advice only: none of them change how your heating is controlled. The thresholds behind them are starting estimates, so treat a warning as something to check rather than a diagnosis.
+SAT learns from your home over days and seasons and reports what it finds. These are advice only: none of them change how your heating is controlled, except Residual Heat once you switch its option on. The thresholds behind them are starting estimates, so treat a warning as something to check rather than a diagnosis.
 
 ## Heating Efficiency
 
@@ -411,10 +500,32 @@ These bands are approximate estimates, not a certified rating. A warmer setpoint
 One sensor per room, plus one for the main climate, comparing how each room is supplied with heat. It needs at least 5 days of steady heating and another room to compare with.
 
 - *Balanced*: nothing stands out.
-- *Undersupplied*: the room needs more heat than the rest of the house, raising the flow temperature by about `flow_premium` °C. Check the radiator size, the lockshield balance, and drafts or open doors. Raises a repair issue.
-- *Oversupplied*: the room warms quickly while another room is short. Closing its lockshield a little sends more water to the short room.
+- *Undersupplied*: the room gets too little heat. It shows at least two of these signs, or one while its valve is almost fully open: it needs hotter water than the other rooms, it stays 0.5 °C or more below its target, or it warms up slowly. The `flow_premium` attribute is how many °C the room raises the flow temperature, when that can be measured. Check the radiator size, the lockshield balance, and drafts or open doors. Raises a repair issue.
+- *Oversupplied*: the room warms quickly, or its valve is mostly closed, while another room is short. Closing its lockshield a little sends more water to the short room.
 - *Sensor mismatch*: the room stays cold but its thermostat rarely asks for heat, so it probably reads warmer than the room. Raises a repair issue.
 - *Device fault*: the thermostat reports a valve alarm. Raises a repair issue.
+
+## Time On Target
+
+One sensor per room, plus one for the main climate, showing the share of the time the room was warm enough over the last 14 days and today: at its target, above it, or less than 0.5 °C below it. SAT checks every 5 minutes while heating is switched on, and skips a room with an open window, a valve alarm, or no target. The time a room needs to warm up after you raise its target counts against it, so a low number in a room that follows a schedule is a reason to try the *Adaptive Preheat* blueprint. The `today` attribute shows the share for today alone, and `hours` how much time the number is based on. It needs an hour of checks before it reports.
+
+## Heat Loss
+
+One sensor per room, plus one for the main climate, showing how fast the room would cool right now with the heating off, in °C per hour. SAT measures how quickly each room cools at night while the boiler is off, and scales that to the current difference between the room and the outside temperature. The `time_constant_hours` attribute is the measurement itself: the hours it takes the room to lose about two thirds of its difference with outside, so a higher number means a room that holds its heat better. It needs 3 measured nights in the last 14 days, and a night only counts when the room is at least 5 °C warmer than outside and cools for 2 hours without a window open. Heat from neighbouring rooms, people and appliances slows the cooling, so compare a room with itself over time rather than with another home.
+
+## Residual Heat
+
+One sensor per room, plus one for the main climate, showing how much the room keeps warming after a warm-up lets go, in °C. Radiators and floors are still hot when the room is nearly at its target, and that heat is what carries a room past it. SAT follows every warm-up that starts at least 1 °C below the target, and measures how far the temperature still climbs once the room is within 0.1 °C of where SAT was aiming. The `minutes` attribute shows how long that climb takes and `episodes` how many warm-ups are behind the number. It needs 3 warm-ups, and skips one with an open window, solar gain, or a target that changes on the way.
+
+On its own this is a measurement. With *Residual heat compensation* switched on under *Advanced*, SAT uses it: during a warm-up it aims below the target by the `offset` attribute, which is the learned rise minus 0.1 °C and never more than 0.5 °C, and lets the residual heat carry the room the rest of the way. It never asks for less heat than holding the target takes, and goes back to the real target when the room stops warming or makes no progress for 45 minutes. The `compensating` attribute is on while a room is being held back this way.
+
+## Heating Failure
+
+A repair issue is raised when the heating of a room visibly fails, and withdrawn when the room behaves again:
+
+- A room *does not warm up*: it stays more than 1 °C below its target through two hours of heating without gaining 0.2 °C. A stuck or unpowered valve, air in the radiator, or a boiler that does not fire all look like this. A room with an open window or a valve alarm is left out.
+- A room *keeps warming above its target*: it is more than 1 °C too warm and still gains 0.3 °C through an hour of heating for other rooms. This points to a valve that is stuck open. It is only checked after sunset and never for the main room, because the sun and radiators without a valve cause the same.
+- A valve *is not calibrated*: the valve of a room, or of a radiator of the main room, has a calibration sensor that is off. Such a valve may not open or close fully.
 
 ## Boiler Trends
 
@@ -422,7 +533,7 @@ Keeps a daily history of the boiler and raises a repair issue for slow pressure 
 
 ## Seasonal Curve Coefficient
 
-Where the heating curve recommendation looks at the last week, this looks at up to 180 days of steady heating. Its attributes show the coefficient per outside temperature band, and `curve_mismatch` turns on when no single coefficient suits both cold and mild weather.
+Where the heating curve recommendation looks at the last four weeks, this looks at up to 180 days of steady heating. Its attributes show the coefficient per outside temperature band, and `curve_mismatch` turns on when no single coefficient suits both cold and mild weather.
 
 ---
 
@@ -430,7 +541,7 @@ Where the heating curve recommendation looks at the last week, this looks at up 
 
 SAT ships three automation blueprints in [`blueprints/automation/sat/`](blueprints/automation/sat) that you can import into Home Assistant:
 
-- *Adaptive Preheat*: starts heating early so the room is at temperature by a chosen time or the start of the next calendar event. The lead time comes from the `sat.estimate_preheat` service, which learns how fast each room recovers at different outside temperatures. It uses the forecast when a weather entity with hourly forecasts is one of your outside sensors, and otherwise the current outside temperature.
+- *Adaptive Preheat*: starts heating early so the room is at temperature by a chosen time or the start of the next calendar event. The lead time comes from the `sat.estimate_preheat` service, which learns how fast each room recovers at different outside temperatures. It uses the forecast when a weather entity with hourly forecasts is one of your outside sensors, and otherwise the current outside temperature. You can limit it to certain days of the week, and pick a SAT preset instead of a fixed temperature: the SAT thermostat is then switched to that preset, and a room is set to the temperature it has under that preset. The *Preheat Rate* sensor of the thermostat and of every room shows the learned rate in °C per hour, with the number of recoveries behind it, the rate per outside temperature band, and the ready time, start time and target of the latest estimate. Its `preheating` attribute is on from the moment heating had to start until the ready time; that moment is only known once SAT has learned a rate for the room.
 - *Presence Presets*: switches between the home and away presets based on a person, group, or device tracker.
 - *Holiday Mode*: follows a calendar; for the duration of an event it switches to the away preset and turns domestic hot water off, restoring both afterwards.
 
@@ -438,11 +549,19 @@ Import them via Settings → Automations & scenes → Blueprints → Import blue
 
 ---
 
+# Dashboard card
+
+[SAT Card](https://github.com/Alexwijn/SAT-Card) is a Lovelace card that shows the thermostat, the boiler, the rooms, the PID terms and the heating curve recommendation in one view.
+
+<img src="https://raw.githubusercontent.com/Alexwijn/SAT-Card/develop/docs/demo-dark.png" alt="SAT Card at two widths, with sample data" width="720">
+
+---
+
 # Services
 
 - `sat.reset_integral`: Resets the integral part of the PID controller of a SAT climate entity.
 - `sat.pulse_width_modulation`: Forces Pulse Width Modulation on or off for a SAT climate entity. SAT may switch it again right after.
-- `sat.estimate_preheat`: Estimates how long before a ready time heating has to start, for the main thermostat or a room.
+- `sat.estimate_preheat`: Estimates how long before a ready time heating has to start, for the main thermostat or a room, to reach a target temperature or the temperature of a preset.
 
 ---
 
